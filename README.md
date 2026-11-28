@@ -13,6 +13,7 @@ godot --path /home/olaoluwa/dev/Simulacrum/dev
 - **Look**: Mouse (`Esc` to release/capture cursor)
 - **Jump / Wall Jump**: `Space`
 - **Flashlight Toggle**: `F`
+- **Interact / Talk to NPC**: `E`
 
 ---
 
@@ -48,8 +49,16 @@ From either Arch Linux or macOS Apple Silicon:
 3. **Shader Editor (`3. Shader Editor`)**:
    - Built-in `.gdshader` code editor (`CodeEdit`) with line numbers, auto-indentation, brace matching, and Godot shader syntax highlighting.
    - Load existing shaders (`ps1_surface`, `ps1_post_process`, or custom shaders), start from `+ New 3D Spatial` or `+ New Post-FX` templates, and save directly to `res://shaders/<name>.gdshader`.
-   - Live 3D environment preview (`Sphere + Box + Floor Showcase`, `Current Edited Object`, or `Current Edited Room`) that compiles and previews both `spatial` 3D surface shaders and `canvas_item` fullscreen post-processing shaders in real time.
-   - Saved spatial shaders automatically appear in the **Shader File** dropdowns inside both the Object Editor and Room Editor.
+   - Live 3D environment preview (`Sphere + Box + Floor Showcase`, `Current Edited Object`, `Current Edited Room`, or `Current Edited NPC`) that compiles and previews both `spatial` 3D surface shaders and `canvas_item` fullscreen post-processing shaders in real time.
+   - Saved spatial shaders automatically appear in the **Shader File** dropdowns inside the Object Editor, Room Editor, and NPC Creator.
+
+4. **NPC Creator (`4. NPC Creator`)**:
+   - Build NPCs using 3 archetypes: **Modular PS1 Humanoid Rig** (articulated head, torso, arms, legs with customizable proportions), **Multi-Part Creature Builder** (for abstract Silent Hill monsters), or **Custom 3D Model** (`res://`).
+   - Customize PS1 textures, shaders, vertex snapping, and affine warping per body region (`Head`, `Torso`, `Limbs`) or per creature part.
+   - Configure **AI Behavior & Movement** (`idle`, `wander`, `chase_player`, `friendly_static`, walk speed, sight range, wander radius).
+   - Preview and configure **Procedural PS1 Animations** (`idle_breathe`, `eerie_twitch`, `walk_cycle`, `limp_shamble`) and **Eerie Head Twitch** intensity.
+   - Configure **Player Interaction & Dialogue Lines** (`[E] Talk` prompt and multi-line dialogue displayed on the in-game PS1 HUD).
+   - Saves both `content/npcs/<name>.json` and `scenes/npcs/<name>.tscn`, and integrates directly into the **Room Editor** (`+ Place NPC` with 3D RGB vector arrow positioning).
 
 ---
 

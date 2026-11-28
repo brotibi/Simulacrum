@@ -3,18 +3,21 @@ extends RefCounted
 
 const OBJECTS_JSON_DIR := "res://content/objects"
 const OBJECTS_SCENE_DIR := "res://scenes/objects"
+const NPCS_JSON_DIR := "res://content/npcs"
+const NPCS_SCENE_DIR := "res://scenes/npcs"
 const ROOMS_JSON_DIR := "res://content/rooms"
 const ROOMS_SCENE_DIR := "res://scenes/rooms"
 const SHADERS_DIR := "res://shaders"
 
 const PS1_SURFACE_SHADER_PATH := "res://shaders/ps1_surface.gdshader"
 const PS1_POST_SHADER_PATH := "res://shaders/ps1_post_process.gdshader"
+const NPC_ACTOR_SCRIPT_PATH := "res://scripts/npc_actor.gd"
 
 static var _tex_cache: Dictionary = {}
 
 
 static func ensure_directories() -> void:
-	for dir_path in [OBJECTS_JSON_DIR, OBJECTS_SCENE_DIR, ROOMS_JSON_DIR, ROOMS_SCENE_DIR, SHADERS_DIR, "res://assets/textures", "res://assets/models"]:
+	for dir_path in [OBJECTS_JSON_DIR, OBJECTS_SCENE_DIR, NPCS_JSON_DIR, NPCS_SCENE_DIR, ROOMS_JSON_DIR, ROOMS_SCENE_DIR, SHADERS_DIR, "res://assets/textures", "res://assets/models"]:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path))
 
 
@@ -116,6 +119,7 @@ static func default_room_config(room_name: String = "corridor_01") -> Dictionary
 		"wall_material": wall_mat,
 		"ceiling_material": ceil_mat,
 		"items": [],
+		"npcs": [],
 		"lights": [
 			{
 				"name": "CeilingLight_1",
@@ -634,6 +638,31 @@ static func build_room_node(room_cfg: Dictionary, include_player_and_post: bool 
 		items_holder.add_child(item_node, true)
 		_set_owner_recursive(item_node, root)
 
+	# Placed NPCs
+	var npcs_holder := Node3D.new()
+	npcs_holder.name = "NPCs"
+	root.add_child(npcs_holder, true)
+	npcs_holder.owner = root
+
+	var npcs_list: Array = room_cfg.get("npcs", [])
+	for idx in npcs_list.size():
+		var npc_entry: Dictionary = npcs_list[idx]
+		var npc_id: String = str(npc_entry.get("npc_name", ""))
+		var inst_name: String = str(npc_entry.get("instance_name", "NPC_%d" % (idx + 1)))
+		var loaded_npc_cfg := load_npc_json(npc_id)
+		var npc_node: Node3D
+		if not loaded_npc_cfg.is_empty():
+			npc_node = build_npc_node(loaded_npc_cfg, not include_player_and_post)
+		else:
+			npc_node = build_npc_node(default_npc_config(npc_id if not npc_id.is_empty() else "placeholder_npc"), not include_player_and_post)
+		npc_node.name = inst_name
+		npc_node.position = _vec3_from_arr(npc_entry.get("position", [0.0, 0.0, 0.0]))
+		npc_node.rotation_degrees = _vec3_from_arr(npc_entry.get("rotation", [0.0, 0.0, 0.0]))
+		npc_node.scale = _vec3_from_arr(npc_entry.get("scale", [1.0, 1.0, 1.0]), Vector3.ONE)
+		npc_node.set_meta("npc_index", idx)
+		npcs_holder.add_child(npc_node, true)
+		_set_owner_recursive(npc_node, root)
+
 	# Room Lights
 	var lights_holder := Node3D.new()
 	lights_holder.name = "Lights"
@@ -845,6 +874,285 @@ static func save_shader_code(shader_name: String, code: String) -> String:
 	return path
 
 
+static func default_npc_config(npc_id: String = "fog_stalker") -> Dictionary:
+	var skin_mat := default_material_config()
+	skin_mat["albedo_color"] = [0.76, 0.68, 0.62, 1.0]
+	skin_mat["texture_mode"] = "procedural_concrete"
+	skin_mat["uv_scale"] = [1.0, 1.0]
+
+	var coat_mat := default_material_config()
+	coat_mat["albedo_color"] = [0.34, 0.36, 0.32, 1.0]
+	coat_mat["texture_mode"] = "procedural_concrete"
+	coat_mat["uv_scale"] = [2.0, 2.0]
+
+	var pants_mat := default_material_config()
+	pants_mat["albedo_color"] = [0.22, 0.23, 0.26, 1.0]
+	pants_mat["texture_mode"] = "procedural_concrete"
+	pants_mat["uv_scale"] = [1.5, 2.0]
+
+	return {
+		"name": npc_id,
+		"display_name": "Fog Wanderer",
+		"archetype": "humanoid", # humanoid, custom_parts, custom_model
+		"custom_model_path": "",
+		"humanoid": {
+			"height_scale": 1.0,
+			"head_size": [0.28, 0.32, 0.28],
+			"torso_size": [0.44, 0.62, 0.24],
+			"arm_size": [0.14, 0.58, 0.14],
+			"leg_size": [0.17, 0.72, 0.17],
+			"subdivide": 2,
+			"head_material": skin_mat,
+			"torso_material": coat_mat,
+			"limbs_material": pants_mat
+		},
+		"parts": [default_part_config("CreatureCore")],
+		"behavior": {
+			"mode": "idle", # idle, wander, chase_player, friendly_static
+			"walk_speed": 1.65,
+			"detection_range": 8.5,
+			"wander_radius": 4.0
+		},
+		"animation": {
+			"style": "idle_breathe", # idle_breathe, eerie_twitch, walk_cycle, limp_shamble, none
+			"speed": 1.0,
+			"head_twitch": 0.30
+		},
+		"interaction": {
+			"enabled": true,
+			"prompt": "[E] Talk",
+			"dialogue": [
+				"Did you hear that siren...?",
+				"Something is moving inside the fog."
+			]
+		}
+	}
+
+
+static func _add_limb_pivot(
+	parent: Node3D,
+	owner_root: Node,
+	pivot_name: String,
+	pivot_pos: Vector3,
+	mesh_offset: Vector3,
+	limb_size: Vector3,
+	subdiv: int,
+	mat: Material
+) -> Node3D:
+	var pivot := Node3D.new()
+	pivot.name = pivot_name
+	pivot.position = pivot_pos
+	parent.add_child(pivot, true)
+	pivot.owner = owner_root
+
+	var mesh_inst := MeshInstance3D.new()
+	mesh_inst.name = pivot_name.trim_suffix("Pivot") + "Mesh"
+	var box := BoxMesh.new()
+	box.size = limb_size
+	box.subdivide_width = subdiv
+	box.subdivide_height = maxi(1, subdiv)
+	box.subdivide_depth = subdiv
+	box.material = mat
+	mesh_inst.mesh = box
+	mesh_inst.position = mesh_offset
+	pivot.add_child(mesh_inst, true)
+	mesh_inst.owner = owner_root
+	return pivot
+
+
+static func build_npc_node(npc_cfg: Dictionary, studio_preview_mode: bool = false) -> CharacterBody3D:
+	var npc := CharacterBody3D.new()
+	npc.name = str(npc_cfg.get("name", "CustomNPC"))
+	var npc_script := load(NPC_ACTOR_SCRIPT_PATH)
+	if npc_script != null:
+		npc.set_script(npc_script)
+
+	var beh: Dictionary = npc_cfg.get("behavior", {})
+	var anim: Dictionary = npc_cfg.get("animation", {})
+	var inter: Dictionary = npc_cfg.get("interaction", {})
+
+	npc.set("npc_display_name", str(npc_cfg.get("display_name", "Unknown Figure")))
+	npc.set("behavior_mode", str(beh.get("mode", "idle")))
+	npc.set("walk_speed", float(beh.get("walk_speed", 1.65)))
+	npc.set("detection_range", float(beh.get("detection_range", 8.5)))
+	npc.set("wander_radius", float(beh.get("wander_radius", 4.0)))
+
+	npc.set("anim_style", str(anim.get("style", "idle_breathe")))
+	npc.set("anim_speed", float(anim.get("speed", 1.0)))
+	npc.set("head_twitch_intensity", float(anim.get("head_twitch", 0.30)))
+
+	npc.set("interactable", bool(inter.get("enabled", true)))
+	npc.set("interact_prompt", str(inter.get("prompt", "[E] Talk")))
+	var lines_arr: Array = inter.get("dialogue", [])
+	var packed_lines := PackedStringArray()
+	for ln in lines_arr:
+		var clean_ln := str(ln).strip_edges()
+		if not clean_ln.is_empty():
+			packed_lines.append(clean_ln)
+	npc.set("dialogue_lines", packed_lines)
+	npc.set("is_studio_preview", studio_preview_mode)
+
+	# Physics Capsule Collision
+	var col := CollisionShape3D.new()
+	col.name = "CollisionShape3D"
+	var cap := CapsuleShape3D.new()
+	var h_cfg: Dictionary = npc_cfg.get("humanoid", {})
+	var h_scale := maxf(float(h_cfg.get("height_scale", 1.0)), 0.35)
+	cap.radius = 0.32 * h_scale
+	cap.height = 1.72 * h_scale
+	col.shape = cap
+	col.position = Vector3(0.0, cap.height * 0.5, 0.0)
+	npc.add_child(col, true)
+	col.owner = npc
+
+	# Visual Hierarchy
+	var visual_root := Node3D.new()
+	visual_root.name = "VisualRoot"
+	npc.add_child(visual_root, true)
+	visual_root.owner = npc
+
+	var archetype := str(npc_cfg.get("archetype", "humanoid"))
+
+	if archetype == "humanoid":
+		visual_root.scale = Vector3.ONE * h_scale
+		var head_sz := _vec3_from_arr(h_cfg.get("head_size", [0.28, 0.32, 0.28]), Vector3(0.28, 0.32, 0.28))
+		var torso_sz := _vec3_from_arr(h_cfg.get("torso_size", [0.44, 0.62, 0.24]), Vector3(0.44, 0.62, 0.24))
+		var arm_sz := _vec3_from_arr(h_cfg.get("arm_size", [0.14, 0.58, 0.14]), Vector3(0.14, 0.58, 0.14))
+		var leg_sz := _vec3_from_arr(h_cfg.get("leg_size", [0.17, 0.72, 0.17]), Vector3(0.17, 0.72, 0.17))
+		var subdiv := clampi(int(h_cfg.get("subdivide", 2)), 0, 8)
+
+		var head_mat := build_ps1_material(h_cfg.get("head_material", default_material_config()))
+		var torso_mat := build_ps1_material(h_cfg.get("torso_material", default_material_config()))
+		var limbs_mat := build_ps1_material(h_cfg.get("limbs_material", default_material_config()))
+
+		var hip_y := leg_sz.y
+		var leg_x := torso_sz.x * 0.27
+		_add_limb_pivot(visual_root, npc, "LegLPivot", Vector3(-leg_x, hip_y, 0.0), Vector3(0.0, -leg_sz.y * 0.5, 0.0), leg_sz, subdiv, limbs_mat)
+		_add_limb_pivot(visual_root, npc, "LegRPivot", Vector3(leg_x, hip_y, 0.0), Vector3(0.0, -leg_sz.y * 0.5, 0.0), leg_sz, subdiv, limbs_mat)
+
+		var torso_pivot := _add_limb_pivot(
+			visual_root,
+			npc,
+			"TorsoPivot",
+			Vector3(0.0, hip_y, 0.0),
+			Vector3(0.0, torso_sz.y * 0.5, 0.0),
+			torso_sz,
+			subdiv,
+			torso_mat
+		)
+
+		var shoulder_y := torso_sz.y - 0.06
+		var shoulder_x := torso_sz.x * 0.5 + arm_sz.x * 0.55
+		_add_limb_pivot(torso_pivot, npc, "ArmLPivot", Vector3(-shoulder_x, shoulder_y, 0.0), Vector3(0.0, -arm_sz.y * 0.5, 0.0), arm_sz, subdiv, torso_mat)
+		_add_limb_pivot(torso_pivot, npc, "ArmRPivot", Vector3(shoulder_x, shoulder_y, 0.0), Vector3(0.0, -arm_sz.y * 0.5, 0.0), arm_sz, subdiv, torso_mat)
+
+		_add_limb_pivot(torso_pivot, npc, "HeadPivot", Vector3(0.0, torso_sz.y + 0.03, 0.0), Vector3(0.0, head_sz.y * 0.5, 0.0), head_sz, subdiv, head_mat)
+
+	elif archetype == "custom_model":
+		var m_path := str(npc_cfg.get("custom_model_path", ""))
+		var mat := build_ps1_material(h_cfg.get("torso_material", default_material_config()))
+		if not m_path.is_empty() and ResourceLoader.exists(m_path):
+			var res := load(m_path)
+			if res is PackedScene:
+				var inst: Node = (res as PackedScene).instantiate()
+				inst.name = "CustomModel"
+				_apply_material_recursive(inst, mat)
+				visual_root.add_child(inst, true)
+				_set_owner_recursive(inst, npc)
+			elif res is Mesh:
+				var mi := MeshInstance3D.new()
+				mi.name = "CustomMesh"
+				mi.mesh = res
+				mi.material_override = mat
+				visual_root.add_child(mi, true)
+				mi.owner = npc
+		else:
+			var fallback := MeshInstance3D.new()
+			var cap_mesh := CapsuleMesh.new()
+			cap_mesh.radius = 0.35
+			cap_mesh.height = 1.7
+			cap_mesh.material = mat
+			fallback.mesh = cap_mesh
+			fallback.position = Vector3(0.0, 0.85, 0.0)
+			visual_root.add_child(fallback, true)
+			fallback.owner = npc
+
+	else: # custom_parts (Abstract Silent Hill Multi-Part Creature)
+		var torso_pivot := Node3D.new()
+		torso_pivot.name = "TorsoPivot"
+		torso_pivot.position = Vector3(0.0, 0.9, 0.0)
+		visual_root.add_child(torso_pivot, true)
+		torso_pivot.owner = npc
+
+		var parts: Array = npc_cfg.get("parts", [])
+		for idx in parts.size():
+			var p_cfg: Dictionary = parts[idx]
+			var p_mat := build_ps1_material(p_cfg.get("material", default_material_config()))
+			var mi := MeshInstance3D.new()
+			mi.name = str(p_cfg.get("name", "Part_%d" % (idx + 1)))
+			mi.mesh = build_mesh_for_part(p_cfg, p_mat)
+			mi.position = _vec3_from_arr(p_cfg.get("position", [0.0, 0.0, 0.0]))
+			mi.rotation_degrees = _vec3_from_arr(p_cfg.get("rotation", [0.0, 0.0, 0.0]))
+			mi.scale = _vec3_from_arr(p_cfg.get("scale", [1.0, 1.0, 1.0]), Vector3.ONE)
+			torso_pivot.add_child(mi, true)
+			mi.owner = npc
+
+	return npc
+
+
+static func save_npc(npc_cfg: Dictionary) -> Dictionary:
+	ensure_directories()
+	var clean_name := str(npc_cfg.get("name", "custom_npc")).strip_edges().to_snake_case()
+	if clean_name.is_empty():
+		clean_name = "custom_npc"
+	npc_cfg["name"] = clean_name
+
+	var json_path := "%s/%s.json" % [NPCS_JSON_DIR, clean_name]
+	var f := FileAccess.open(json_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(npc_cfg, "\t"))
+		f.close()
+
+	var node := build_npc_node(npc_cfg, false)
+	var packed := PackedScene.new()
+	packed.pack(node)
+	var scene_path := "%s/%s.tscn" % [NPCS_SCENE_DIR, clean_name]
+	ResourceSaver.save(packed, scene_path)
+	node.free()
+
+	return {
+		"name": clean_name,
+		"json_path": json_path,
+		"scene_path": scene_path
+	}
+
+
+static func load_npc_json(npc_name: String) -> Dictionary:
+	var clean := npc_name.trim_suffix(".json").trim_suffix(".tscn")
+	var json_path := "%s/%s.json" % [NPCS_JSON_DIR, clean]
+	if not FileAccess.file_exists(json_path):
+		return {}
+	var text := FileAccess.get_file_as_string(json_path)
+	var parsed = JSON.parse_string(text)
+	return parsed if parsed is Dictionary else {}
+
+
+static func list_saved_npcs() -> Array[String]:
+	ensure_directories()
+	var results: Array[String] = []
+	var dir := DirAccess.open(NPCS_JSON_DIR)
+	if dir != null:
+		dir.list_dir_begin()
+		var fname := dir.get_next()
+		while not fname.is_empty():
+			if not dir.current_is_dir() and fname.ends_with(".json"):
+				results.append(fname.trim_suffix(".json"))
+			fname = dir.get_next()
+		dir.list_dir_end()
+	results.sort()
+	return results
+
+
 static func ensure_starter_presets() -> void:
 	ensure_directories()
 	if list_saved_objects().is_empty():
@@ -884,6 +1192,31 @@ static func ensure_starter_presets() -> void:
 		lamp["light"]["range"] = 7.5
 		lamp["light"]["position"] = [0.0, 0.6, 0.0]
 		save_object(lamp)
+
+	if list_saved_npcs().is_empty():
+		var wanderer := default_npc_config("fog_wanderer")
+		wanderer["display_name"] = "Lost Survivor"
+		wanderer["behavior"]["mode"] = "friendly_static"
+		wanderer["animation"]["style"] = "idle_breathe"
+		wanderer["interaction"]["prompt"] = "[E] Speak"
+		wanderer["interaction"]["dialogue"] = [
+			"Thank god, another person...",
+			"Don't go too deep into the corridor without your flashlight."
+		]
+		save_npc(wanderer)
+
+		var nurse := default_npc_config("twitching_mannequin")
+		nurse["display_name"] = "Twitching Mannequin"
+		nurse["humanoid"]["head_material"]["albedo_color"] = [0.68, 0.62, 0.58, 1.0]
+		nurse["humanoid"]["head_material"]["texture_mode"] = "procedural_rust"
+		nurse["humanoid"]["torso_material"]["albedo_color"] = [0.72, 0.55, 0.52, 1.0]
+		nurse["humanoid"]["limbs_material"]["albedo_color"] = [0.64, 0.54, 0.50, 1.0]
+		nurse["behavior"]["mode"] = "chase_player"
+		nurse["behavior"]["walk_speed"] = 1.9
+		nurse["animation"]["style"] = "eerie_twitch"
+		nurse["animation"]["head_twitch"] = 0.85
+		nurse["interaction"]["enabled"] = false
+		save_npc(nurse)
 
 	if list_saved_rooms().is_empty():
 		var room := default_room_config("silent_corridor")

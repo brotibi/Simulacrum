@@ -43,17 +43,57 @@ const ROOM_SURFACE_LABELS: Array[String] = [
 const SHADER_PREVIEW_ENVS: Array[String] = [
 	"Sphere + Box + Floor Showcase",
 	"Current Edited Object",
-	"Current Edited Room"
+	"Current Edited Room",
+	"Current Edited NPC"
 ]
 
-enum Mode { OBJECT_EDITOR, ROOM_EDITOR, SHADER_EDITOR }
+const NPC_ARCHETYPES: Array[String] = [
+	"humanoid",
+	"custom_parts",
+	"custom_model"
+]
+
+const NPC_BEHAVIOR_MODES: Array[String] = [
+	"idle",
+	"wander",
+	"chase_player",
+	"friendly_static"
+]
+
+const NPC_ANIM_STYLES: Array[String] = [
+	"idle_breathe",
+	"eerie_twitch",
+	"walk_cycle",
+	"limp_shamble",
+	"none"
+]
+
+const NPC_MAT_SLOTS: Array[String] = [
+	"head_material",
+	"torso_material",
+	"limbs_material"
+]
+
+const NPC_MAT_SLOT_LABELS: Array[String] = [
+	"Head / Face Material",
+	"Torso / Coat Material",
+	"Legs / Limbs Material"
+]
+
+enum Mode { OBJECT_EDITOR, ROOM_EDITOR, SHADER_EDITOR, NPC_EDITOR }
 
 var current_mode: Mode = Mode.OBJECT_EDITOR
 var object_cfg: Dictionary = {}
 var selected_part_idx: int = 0
 
+var npc_cfg: Dictionary = {}
+var selected_npc_part_idx: int = 0
+var selected_npc_mat_slot: String = "torso_material"
+
 var room_cfg: Dictionary = {}
+var room_selection_kind: String = "item" # "item" or "npc"
 var selected_item_idx: int = -1
+var selected_room_npc_idx: int = -1
 var selected_light_idx: int = 0
 var room_surface_target: String = "floor_material" # floor_material, wall_material, ceiling_material
 
@@ -101,13 +141,16 @@ var hint_lbl: Label
 var mode_btn_object: Button
 var mode_btn_room: Button
 var mode_btn_shader: Button
+var mode_btn_npc: Button
 
 var left_object_panel: VBoxContainer
 var left_room_panel: VBoxContainer
 var left_shader_panel: VBoxContainer
+var left_npc_panel: VBoxContainer
 var right_panel_bg: PanelContainer
 var right_object_panel: VBoxContainer
 var right_room_panel: VBoxContainer
+var right_npc_panel: VBoxContainer
 var shader_code_panel: PanelContainer
 
 # Shader Editor UI controls
@@ -200,12 +243,57 @@ var room_surf_dark_end: SpinBox
 
 var room_catalog_option: OptionButton
 var room_items_list: ItemList
+var room_npc_catalog_option: OptionButton
+var room_npcs_list: ItemList
 var item_inst_name_edit: LineEdit
 var item_pos_x: SpinBox
 var item_pos_y: SpinBox
 var item_pos_z: SpinBox
 var item_rot_y: SpinBox
 var item_scale_spin: SpinBox
+
+# NPC Creator UI controls
+var npc_saved_dropdown: OptionButton
+var npc_id_edit: LineEdit
+var npc_display_name_edit: LineEdit
+var npc_archetype_option: OptionButton
+var npc_model_path_edit: LineEdit
+
+var npc_humanoid_box: VBoxContainer
+var npc_height_spin: SpinBox
+var npc_subdiv_spin: SpinBox
+var npc_head_sz_spins: Array[SpinBox] = []
+var npc_torso_sz_spins: Array[SpinBox] = []
+var npc_arm_sz_spins: Array[SpinBox] = []
+var npc_leg_sz_spins: Array[SpinBox] = []
+
+var npc_custom_parts_box: VBoxContainer
+var npc_parts_list: ItemList
+var npc_part_name_edit: LineEdit
+var npc_part_shape_option: OptionButton
+var npc_part_sz_spins: Array[SpinBox] = []
+var npc_part_pos_spins: Array[SpinBox] = []
+var npc_part_rot_spins: Array[SpinBox] = []
+
+var npc_mat_slot_option: OptionButton
+var npc_mat_shader_option: OptionButton
+var npc_mat_color: ColorPickerButton
+var npc_mat_tex_option: OptionButton
+var npc_mat_custom_tex_edit: LineEdit
+var npc_mat_uv_spins: Array[SpinBox] = []
+var npc_mat_snap_chk: CheckBox
+var npc_mat_affine_slider: HSlider
+
+var npc_behavior_option: OptionButton
+var npc_speed_spin: SpinBox
+var npc_detect_spin: SpinBox
+var npc_wander_spin: SpinBox
+var npc_anim_option: OptionButton
+var npc_anim_speed_spin: SpinBox
+var npc_twitch_slider: HSlider
+var npc_interact_chk: CheckBox
+var npc_prompt_edit: LineEdit
+var npc_dialogue_edit: TextEdit
 
 var room_lights_list: ItemList
 var rlight_pos_x: SpinBox
@@ -230,9 +318,15 @@ func _ready() -> void:
 	if object_cfg.is_empty():
 		object_cfg = SimulacrumBuilder.default_object_config("rusty_crate")
 
+	npc_cfg = SimulacrumBuilder.load_npc_json("fog_wanderer")
+	if npc_cfg.is_empty():
+		npc_cfg = SimulacrumBuilder.default_npc_config("fog_wanderer")
+
 	room_cfg = SimulacrumBuilder.load_room_json("silent_corridor")
 	if room_cfg.is_empty():
 		room_cfg = SimulacrumBuilder.default_room_config("silent_corridor")
+	if not room_cfg.has("npcs"):
+		room_cfg["npcs"] = []
 	if not room_cfg.get("items", []).is_empty():
 		selected_item_idx = 0
 
@@ -247,7 +341,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _turntable_enabled and (current_mode == Mode.OBJECT_EDITOR or current_mode == Mode.SHADER_EDITOR) and not _orbit_dragging:
+	if _turntable_enabled and (current_mode == Mode.OBJECT_EDITOR or current_mode == Mode.SHADER_EDITOR or current_mode == Mode.NPC_EDITOR) and not _orbit_dragging:
 		_cam_yaw += delta * 0.65
 		_update_camera_transform()
 
@@ -303,6 +397,12 @@ func _build_ui() -> void:
 	mode_btn_shader.toggle_mode = true
 	mode_btn_shader.pressed.connect(func(): _switch_mode(Mode.SHADER_EDITOR))
 	top_hbox.add_child(mode_btn_shader)
+
+	mode_btn_npc = Button.new()
+	mode_btn_npc.text = "4. NPC Creator"
+	mode_btn_npc.toggle_mode = true
+	mode_btn_npc.pressed.connect(func(): _switch_mode(Mode.NPC_EDITOR))
+	top_hbox.add_child(mode_btn_npc)
 
 	var sep := VSeparator.new()
 	top_hbox.add_child(sep)
@@ -383,6 +483,12 @@ func _build_ui() -> void:
 	left_holder.add_child(left_shader_panel)
 	_build_left_shader_panel()
 
+	left_npc_panel = VBoxContainer.new()
+	left_npc_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_npc_panel.add_theme_constant_override("separation", 6)
+	left_holder.add_child(left_npc_panel)
+	_build_left_npc_panel()
+
 	# Center 3D Preview Viewport
 	var center_vbox := VBoxContainer.new()
 	center_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -446,6 +552,12 @@ func _build_ui() -> void:
 	right_room_panel.add_theme_constant_override("separation", 6)
 	right_holder.add_child(right_room_panel)
 	_build_right_room_panel()
+
+	right_npc_panel = VBoxContainer.new()
+	right_npc_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_npc_panel.add_theme_constant_override("separation", 6)
+	right_holder.add_child(right_npc_panel)
+	_build_right_npc_panel()
 
 	# Wide Shader Code Editor Panel (Shown in Mode.SHADER_EDITOR)
 	shader_code_panel = PanelContainer.new()
@@ -683,17 +795,31 @@ func _get_axis_param_at_screen_pos(screen_pos: Vector2, axis_origin: Vector3, ax
 	return _ray_closest_axis_param(ray_origin, ray_dir, axis_origin, axis_dir)
 
 
+func _get_selected_room_entity_dict() -> Dictionary:
+	if room_selection_kind == "npc":
+		var npcs: Array = room_cfg.get("npcs", [])
+		if selected_room_npc_idx >= 0 and selected_room_npc_idx < npcs.size():
+			return npcs[selected_room_npc_idx]
+	else:
+		var items: Array = room_cfg.get("items", [])
+		if selected_item_idx >= 0 and selected_item_idx < items.size():
+			return items[selected_item_idx]
+	return {}
+
+
 func _try_select_room_item_at_screen_pos(screen_pos: Vector2) -> bool:
 	if current_mode != Mode.ROOM_EDITOR or preview_camera == null:
 		return false
 	var items: Array = room_cfg.get("items", [])
-	if items.is_empty():
+	var npcs: Array = room_cfg.get("npcs", [])
+	if items.is_empty() and npcs.is_empty():
 		return false
 
 	var vp_pos := _get_viewport_local_pos(screen_pos)
 	var ray_origin := preview_camera.project_ray_origin(vp_pos)
 	var ray_dir := preview_camera.project_ray_normal(vp_pos)
 
+	var best_kind := ""
 	var best_idx := -1
 	var best_t := 99999.0
 
@@ -709,11 +835,36 @@ func _try_select_room_item_at_screen_pos(screen_pos: Vector2) -> bool:
 		var dist := closest_pt.distance_to(center)
 		if dist < 0.85 and t < best_t:
 			best_t = t
+			best_kind = "item"
+			best_idx = idx
+
+	for idx in npcs.size():
+		var npc_it: Dictionary = npcs[idx]
+		var pos_arr: Array = npc_it.get("position", [0.0, 0.0, 0.0])
+		var center := Vector3(float(pos_arr[0]), float(pos_arr[1]) + 0.85, float(pos_arr[2]))
+		var oc := center - ray_origin
+		var t := oc.dot(ray_dir)
+		if t <= 0.0:
+			continue
+		var closest_pt := ray_origin + ray_dir * t
+		var dist := closest_pt.distance_to(center)
+		if dist < 0.85 and t < best_t:
+			best_t = t
+			best_kind = "npc"
 			best_idx = idx
 
 	if best_idx >= 0:
-		selected_item_idx = best_idx
+		room_selection_kind = best_kind
+		if best_kind == "npc":
+			selected_room_npc_idx = best_idx
+			if room_items_list != null:
+				room_items_list.deselect_all()
+		else:
+			selected_item_idx = best_idx
+			if room_npcs_list != null:
+				room_npcs_list.deselect_all()
 		_refresh_room_items_list()
+		_refresh_room_npcs_list()
 		_populate_room_item_inspector()
 		_update_room_selection_highlight()
 		return true
@@ -1168,9 +1319,12 @@ func _build_right_room_panel() -> void:
 	place_row.add_child(place_btn)
 
 	room_items_list = ItemList.new()
-	room_items_list.custom_minimum_size = Vector2(0, 120)
+	room_items_list.custom_minimum_size = Vector2(0, 95)
 	room_items_list.item_selected.connect(func(idx: int):
+		room_selection_kind = "item"
 		selected_item_idx = idx
+		if room_npcs_list != null:
+			room_npcs_list.deselect_all()
 		_populate_room_item_inspector()
 		_update_room_selection_highlight()
 	)
@@ -1179,32 +1333,72 @@ func _build_right_room_panel() -> void:
 	var item_btns := HBoxContainer.new()
 	right_room_panel.add_child(item_btns)
 	var dup_item_btn := Button.new()
-	dup_item_btn.text = "Duplicate"
+	dup_item_btn.text = "Duplicate Item"
 	dup_item_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dup_item_btn.pressed.connect(_on_duplicate_room_item)
 	item_btns.add_child(dup_item_btn)
 
 	var del_item_btn := Button.new()
-	del_item_btn.text = "Delete"
+	del_item_btn.text = "Delete Item"
 	del_item_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	del_item_btn.pressed.connect(_on_delete_room_item)
 	item_btns.add_child(del_item_btn)
 
-	_add_header(right_room_panel, "SELECTED ITEM TRANSFORM")
+	_add_header(right_room_panel, "PLACE & MODIFY ROOM NPCS")
+	var npc_place_row := HBoxContainer.new()
+	right_room_panel.add_child(npc_place_row)
+	room_npc_catalog_option = OptionButton.new()
+	room_npc_catalog_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	room_npc_catalog_option.clip_text = true
+	npc_place_row.add_child(room_npc_catalog_option)
+
+	var place_npc_btn := Button.new()
+	place_npc_btn.text = "+ Place NPC"
+	place_npc_btn.pressed.connect(_on_place_npc_in_room)
+	npc_place_row.add_child(place_npc_btn)
+
+	room_npcs_list = ItemList.new()
+	room_npcs_list.custom_minimum_size = Vector2(0, 85)
+	room_npcs_list.item_selected.connect(func(idx: int):
+		room_selection_kind = "npc"
+		selected_room_npc_idx = idx
+		if room_items_list != null:
+			room_items_list.deselect_all()
+		_populate_room_item_inspector()
+		_update_room_selection_highlight()
+	)
+	right_room_panel.add_child(room_npcs_list)
+
+	var npc_item_btns := HBoxContainer.new()
+	right_room_panel.add_child(npc_item_btns)
+	var dup_npc_btn := Button.new()
+	dup_npc_btn.text = "Duplicate NPC"
+	dup_npc_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dup_npc_btn.pressed.connect(_on_duplicate_room_npc)
+	npc_item_btns.add_child(dup_npc_btn)
+
+	var del_npc_btn := Button.new()
+	del_npc_btn.text = "Delete NPC"
+	del_npc_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	del_npc_btn.pressed.connect(_on_delete_room_npc)
+	npc_item_btns.add_child(del_npc_btn)
+
+	_add_header(right_room_panel, "SELECTED ENTITY TRANSFORM")
 	item_inst_name_edit = _add_labeled_line_edit(right_room_panel, "Instance Name:", "", func(v: String):
-		if _updating_ui or selected_item_idx < 0: return
-		var items: Array = room_cfg.get("items", [])
-		if selected_item_idx < items.size():
-			items[selected_item_idx]["instance_name"] = v
+		if _updating_ui: return
+		var target_entry := _get_selected_room_entity_dict()
+		if not target_entry.is_empty():
+			target_entry["instance_name"] = v
 			_refresh_room_items_list()
+			_refresh_room_npcs_list()
 			_rebuild_preview()
 	)
 
 	var ipos := _add_vec3_spins(right_room_panel, "Position (X, Y, Z) [or Drag Arrows]:", -30.0, 30.0, 0.1, Vector3.ZERO, func(v: Vector3):
-		if _updating_ui or selected_item_idx < 0: return
-		var items: Array = room_cfg.get("items", [])
-		if selected_item_idx < items.size():
-			items[selected_item_idx]["position"] = [v.x, v.y, v.z]
+		if _updating_ui: return
+		var target_entry := _get_selected_room_entity_dict()
+		if not target_entry.is_empty():
+			target_entry["position"] = [v.x, v.y, v.z]
 			_rebuild_preview()
 	)
 	item_pos_x = ipos[0]
@@ -1212,18 +1406,18 @@ func _build_right_room_panel() -> void:
 	item_pos_z = ipos[2]
 
 	item_rot_y = _add_labeled_spin(right_room_panel, "Yaw Rotation:", -360.0, 360.0, 15.0, 0.0, func(v: float):
-		if _updating_ui or selected_item_idx < 0: return
-		var items: Array = room_cfg.get("items", [])
-		if selected_item_idx < items.size():
-			items[selected_item_idx]["rotation"] = [0.0, v, 0.0]
+		if _updating_ui: return
+		var target_entry := _get_selected_room_entity_dict()
+		if not target_entry.is_empty():
+			target_entry["rotation"] = [0.0, v, 0.0]
 			_rebuild_preview()
 	)
 
 	item_scale_spin = _add_labeled_spin(right_room_panel, "Uniform Scale:", 0.1, 10.0, 0.1, 1.0, func(v: float):
-		if _updating_ui or selected_item_idx < 0: return
-		var items: Array = room_cfg.get("items", [])
-		if selected_item_idx < items.size():
-			items[selected_item_idx]["scale"] = [v, v, v]
+		if _updating_ui: return
+		var target_entry := _get_selected_room_entity_dict()
+		if not target_entry.is_empty():
+			target_entry["scale"] = [v, v, v]
 			_rebuild_preview()
 	)
 
@@ -1283,6 +1477,267 @@ func _build_right_room_panel() -> void:
 			lights[selected_light_idx]["range"] = v
 			_rebuild_preview()
 	)
+
+
+func _build_left_npc_panel() -> void:
+	_add_header(left_npc_panel, "NPC LIBRARY")
+
+	var load_row := HBoxContainer.new()
+	left_npc_panel.add_child(load_row)
+	npc_saved_dropdown = OptionButton.new()
+	npc_saved_dropdown.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_saved_dropdown.clip_text = true
+	load_row.add_child(npc_saved_dropdown)
+
+	var load_btn := Button.new()
+	load_btn.text = "Load"
+	load_btn.pressed.connect(_on_load_selected_npc)
+	load_row.add_child(load_btn)
+
+	var new_btn := Button.new()
+	new_btn.text = "New"
+	new_btn.pressed.connect(_on_new_npc)
+	load_row.add_child(new_btn)
+
+	npc_id_edit = _add_labeled_line_edit(left_npc_panel, "NPC File ID:", "fog_wanderer", func(v: String):
+		npc_cfg["name"] = v
+	)
+
+	npc_display_name_edit = _add_labeled_line_edit(left_npc_panel, "Display Name:", "Lost Survivor", func(v: String):
+		npc_cfg["display_name"] = v
+	)
+
+	var save_btn := Button.new()
+	save_btn.text = "Save NPC (.json + .tscn)"
+	save_btn.pressed.connect(_on_save_npc)
+	left_npc_panel.add_child(save_btn)
+
+	_add_header(left_npc_panel, "BODY ARCHETYPE")
+	npc_archetype_option = _add_labeled_option(left_npc_panel, "Archetype:", NPC_ARCHETYPES, func(idx: int):
+		if _updating_ui: return
+		npc_cfg["archetype"] = NPC_ARCHETYPES[idx]
+		_update_npc_archetype_visibility()
+		_populate_npc_material_ui()
+		_rebuild_preview()
+	)
+
+	npc_model_path_edit = _add_labeled_line_edit(left_npc_panel, "Model (res://):", "", func(v: String):
+		if _updating_ui: return
+		npc_cfg["custom_model_path"] = v
+		_rebuild_preview()
+	)
+
+	# Modular PS1 Humanoid Rig Controls
+	npc_humanoid_box = VBoxContainer.new()
+	npc_humanoid_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_humanoid_box.add_theme_constant_override("separation", 5)
+	left_npc_panel.add_child(npc_humanoid_box)
+
+	_add_header(npc_humanoid_box, "HUMANOID PROPORTIONS")
+	npc_height_spin = _add_labeled_spin(npc_humanoid_box, "Height Scale:", 0.4, 3.0, 0.05, 1.0, func(v: float):
+		if _updating_ui: return
+		_ensure_npc_humanoid()["height_scale"] = v
+		_rebuild_preview()
+	)
+	npc_subdiv_spin = _add_labeled_spin(npc_humanoid_box, "PS1 Subdivs:", 0, 8, 1, 2, func(v: float):
+		if _updating_ui: return
+		_ensure_npc_humanoid()["subdivide"] = int(v)
+		_rebuild_preview()
+	)
+	npc_head_sz_spins = _add_vec3_spins(npc_humanoid_box, "Head Size (X, Y, Z):", 0.08, 2.0, 0.02, Vector3(0.28, 0.32, 0.28), func(v: Vector3):
+		if _updating_ui: return
+		_ensure_npc_humanoid()["head_size"] = [v.x, v.y, v.z]
+		_rebuild_preview()
+	)
+	npc_torso_sz_spins = _add_vec3_spins(npc_humanoid_box, "Torso Size (X, Y, Z):", 0.1, 3.0, 0.02, Vector3(0.44, 0.62, 0.24), func(v: Vector3):
+		if _updating_ui: return
+		_ensure_npc_humanoid()["torso_size"] = [v.x, v.y, v.z]
+		_rebuild_preview()
+	)
+	npc_arm_sz_spins = _add_vec3_spins(npc_humanoid_box, "Arm Size (X, Y, Z):", 0.06, 2.5, 0.02, Vector3(0.14, 0.58, 0.14), func(v: Vector3):
+		if _updating_ui: return
+		_ensure_npc_humanoid()["arm_size"] = [v.x, v.y, v.z]
+		_rebuild_preview()
+	)
+	npc_leg_sz_spins = _add_vec3_spins(npc_humanoid_box, "Leg Size (X, Y, Z):", 0.08, 2.5, 0.02, Vector3(0.17, 0.72, 0.17), func(v: Vector3):
+		if _updating_ui: return
+		_ensure_npc_humanoid()["leg_size"] = [v.x, v.y, v.z]
+		_rebuild_preview()
+	)
+
+	# Multi-Part Creature Builder Controls
+	npc_custom_parts_box = VBoxContainer.new()
+	npc_custom_parts_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_custom_parts_box.add_theme_constant_override("separation", 5)
+	left_npc_panel.add_child(npc_custom_parts_box)
+
+	_add_header(npc_custom_parts_box, "CREATURE MESH PARTS")
+	npc_parts_list = ItemList.new()
+	npc_parts_list.custom_minimum_size = Vector2(0, 85)
+	npc_parts_list.item_selected.connect(func(idx: int):
+		selected_npc_part_idx = idx
+		_populate_npc_ui()
+	)
+	npc_custom_parts_box.add_child(npc_parts_list)
+
+	var cp_btns := HBoxContainer.new()
+	npc_custom_parts_box.add_child(cp_btns)
+	var add_cp_btn := Button.new()
+	add_cp_btn.text = "+ Add Part"
+	add_cp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_cp_btn.pressed.connect(_on_add_npc_part)
+	cp_btns.add_child(add_cp_btn)
+
+	var del_cp_btn := Button.new()
+	del_cp_btn.text = "Remove Part"
+	del_cp_btn.pressed.connect(_on_remove_npc_part)
+	cp_btns.add_child(del_cp_btn)
+
+	npc_part_name_edit = _add_labeled_line_edit(npc_custom_parts_box, "Part Name:", "CreatureCore", func(v: String):
+		if _updating_ui: return
+		_current_npc_part()["name"] = v
+		_refresh_npc_parts_list()
+		_rebuild_preview()
+	)
+	npc_part_shape_option = _add_labeled_option(npc_custom_parts_box, "Shape:", SHAPE_MODES, func(idx: int):
+		if _updating_ui: return
+		_current_npc_part()["shape"] = SHAPE_MODES[idx]
+		_rebuild_preview()
+	)
+	npc_part_sz_spins = _add_vec3_spins(npc_custom_parts_box, "Part Size (X, Y, Z):", 0.05, 8.0, 0.05, Vector3.ONE, func(v: Vector3):
+		if _updating_ui: return
+		_current_npc_part()["size"] = [v.x, v.y, v.z]
+		_rebuild_preview()
+	)
+	npc_part_pos_spins = _add_vec3_spins(npc_custom_parts_box, "Part Offset (X, Y, Z):", -6.0, 6.0, 0.05, Vector3.ZERO, func(v: Vector3):
+		if _updating_ui: return
+		_current_npc_part()["position"] = [v.x, v.y, v.z]
+		_rebuild_preview()
+	)
+	npc_part_rot_spins = _add_vec3_spins(npc_custom_parts_box, "Part Rot (Deg):", -360.0, 360.0, 5.0, Vector3.ZERO, func(v: Vector3):
+		if _updating_ui: return
+		_current_npc_part()["rotation"] = [v.x, v.y, v.z]
+		_rebuild_preview()
+	)
+
+	# NPC Surface Material & PS1 Effects
+	_add_header(left_npc_panel, "NPC TEXTURE & PS1 SHADER")
+	npc_mat_slot_option = _add_labeled_option(left_npc_panel, "Body Region:", NPC_MAT_SLOT_LABELS, func(idx: int):
+		selected_npc_mat_slot = NPC_MAT_SLOTS[idx]
+		_populate_npc_material_ui()
+	)
+
+	npc_mat_shader_option = _add_labeled_option(left_npc_panel, "Shader File:", ["ps1_surface"], func(idx: int):
+		if _updating_ui or npc_mat_shader_option.selected < 0: return
+		var s_name := npc_mat_shader_option.get_item_text(idx)
+		_active_npc_material_dict()["shader_path"] = "res://shaders/%s.gdshader" % s_name
+		_rebuild_preview()
+	)
+
+	npc_mat_color = _add_labeled_color(left_npc_panel, "Albedo Tint:", Color.WHITE, func(c: Color):
+		if _updating_ui: return
+		_active_npc_material_dict()["albedo_color"] = [c.r, c.g, c.b, 1.0]
+		_rebuild_preview()
+	)
+	npc_mat_tex_option = _add_labeled_option(left_npc_panel, "Texture:", TEXTURE_MODES, func(idx: int):
+		if _updating_ui: return
+		_active_npc_material_dict()["texture_mode"] = TEXTURE_MODES[idx]
+		_rebuild_preview()
+	)
+	npc_mat_custom_tex_edit = _add_labeled_line_edit(left_npc_panel, "Image Path:", "", func(v: String):
+		if _updating_ui: return
+		_active_npc_material_dict()["custom_texture_path"] = v
+		_rebuild_preview()
+	)
+	npc_mat_uv_spins = _add_vec2_spins(left_npc_panel, "UV Scale (X, Y):", 0.1, 20.0, 0.25, Vector2(1.5, 1.5), func(v: Vector2):
+		if _updating_ui: return
+		_active_npc_material_dict()["uv_scale"] = [v.x, v.y]
+		_rebuild_preview()
+	)
+	npc_mat_snap_chk = _add_labeled_checkbox(left_npc_panel, "PS1 Vertex Snapping (Jitter)", true, func(on: bool):
+		if _updating_ui: return
+		_active_npc_material_dict()["vertex_snap_enabled"] = on
+		_rebuild_preview()
+	)
+	npc_mat_affine_slider = _add_labeled_slider(left_npc_panel, "Affine Warping:", 0.0, 1.0, 0.05, 1.0, func(v: float):
+		if _updating_ui: return
+		_active_npc_material_dict()["affine_amount"] = v
+		_rebuild_preview()
+	)
+
+
+func _build_right_npc_panel() -> void:
+	_add_header(right_npc_panel, "AI BEHAVIOR & MOVEMENT")
+
+	npc_behavior_option = _add_labeled_option(right_npc_panel, "Behavior:", NPC_BEHAVIOR_MODES, func(idx: int):
+		if _updating_ui: return
+		_ensure_npc_subdict("behavior")["mode"] = NPC_BEHAVIOR_MODES[idx]
+		_rebuild_preview()
+	)
+
+	npc_speed_spin = _add_labeled_spin(right_npc_panel, "Walk Speed:", 0.2, 8.0, 0.1, 1.65, func(v: float):
+		if _updating_ui: return
+		_ensure_npc_subdict("behavior")["walk_speed"] = v
+	)
+
+	npc_detect_spin = _add_labeled_spin(right_npc_panel, "Sight Range:", 1.0, 30.0, 0.5, 8.5, func(v: float):
+		if _updating_ui: return
+		_ensure_npc_subdict("behavior")["detection_range"] = v
+	)
+
+	npc_wander_spin = _add_labeled_spin(right_npc_panel, "Wander Radius:", 0.5, 20.0, 0.5, 4.0, func(v: float):
+		if _updating_ui: return
+		_ensure_npc_subdict("behavior")["wander_radius"] = v
+	)
+
+	_add_header(right_npc_panel, "PROCEDURAL PS1 ANIMATION")
+	npc_anim_option = _add_labeled_option(right_npc_panel, "Preview / Idle Anim:", NPC_ANIM_STYLES, func(idx: int):
+		if _updating_ui: return
+		_ensure_npc_subdict("animation")["style"] = NPC_ANIM_STYLES[idx]
+		_rebuild_preview()
+	)
+
+	npc_anim_speed_spin = _add_labeled_spin(right_npc_panel, "Anim Speed:", 0.1, 4.0, 0.1, 1.0, func(v: float):
+		if _updating_ui: return
+		_ensure_npc_subdict("animation")["speed"] = v
+		_rebuild_preview()
+	)
+
+	npc_twitch_slider = _add_labeled_slider(right_npc_panel, "Eerie Head Twitch:", 0.0, 1.5, 0.05, 0.30, func(v: float):
+		if _updating_ui: return
+		_ensure_npc_subdict("animation")["head_twitch"] = v
+		_rebuild_preview()
+	)
+
+	_add_header(right_npc_panel, "INTERACTION & DIALOGUE")
+	npc_interact_chk = _add_labeled_checkbox(right_npc_panel, "Player Can Interact (Press E)", true, func(on: bool):
+		if _updating_ui: return
+		_ensure_npc_subdict("interaction")["enabled"] = on
+	)
+
+	npc_prompt_edit = _add_labeled_line_edit(right_npc_panel, "HUD Prompt:", "[E] Talk", func(v: String):
+		if _updating_ui: return
+		_ensure_npc_subdict("interaction")["prompt"] = v
+	)
+
+	var dlg_lbl := Label.new()
+	dlg_lbl.text = "Dialogue Lines (one line per press):"
+	right_npc_panel.add_child(dlg_lbl)
+
+	npc_dialogue_edit = TextEdit.new()
+	npc_dialogue_edit.custom_minimum_size = Vector2(0, 150)
+	npc_dialogue_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_dialogue_edit.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	npc_dialogue_edit.text_changed.connect(func():
+		if _updating_ui: return
+		var lines := npc_dialogue_edit.text.split("\n", false)
+		var arr: Array = []
+		for ln in lines:
+			if not ln.strip_edges().is_empty():
+				arr.append(ln.strip_edges())
+		_ensure_npc_subdict("interaction")["dialogue"] = arr
+	)
+	right_npc_panel.add_child(npc_dialogue_edit)
 
 
 func _build_left_shader_panel() -> void:
@@ -1453,26 +1908,31 @@ func _switch_mode(new_mode: Mode) -> void:
 	mode_btn_object.button_pressed = (new_mode == Mode.OBJECT_EDITOR)
 	mode_btn_room.button_pressed = (new_mode == Mode.ROOM_EDITOR)
 	mode_btn_shader.button_pressed = (new_mode == Mode.SHADER_EDITOR)
+	mode_btn_npc.button_pressed = (new_mode == Mode.NPC_EDITOR)
 
 	left_object_panel.visible = (new_mode == Mode.OBJECT_EDITOR)
 	right_object_panel.visible = (new_mode == Mode.OBJECT_EDITOR)
 	left_room_panel.visible = (new_mode == Mode.ROOM_EDITOR)
 	right_room_panel.visible = (new_mode == Mode.ROOM_EDITOR)
 	left_shader_panel.visible = (new_mode == Mode.SHADER_EDITOR)
+	left_npc_panel.visible = (new_mode == Mode.NPC_EDITOR)
+	right_npc_panel.visible = (new_mode == Mode.NPC_EDITOR)
 
 	right_panel_bg.visible = (new_mode != Mode.SHADER_EDITOR)
 	shader_code_panel.visible = (new_mode == Mode.SHADER_EDITOR)
 
 	var grid := preview_root_3d.get_node_or_null("ObjectFloorGrid")
 	if grid != null:
-		grid.visible = (new_mode == Mode.OBJECT_EDITOR)
-	preview_key_light.visible = (new_mode == Mode.OBJECT_EDITOR or (new_mode == Mode.SHADER_EDITOR and shader_preview_env_idx != 2))
+		grid.visible = (new_mode == Mode.OBJECT_EDITOR or new_mode == Mode.NPC_EDITOR)
+	preview_key_light.visible = (new_mode == Mode.OBJECT_EDITOR or new_mode == Mode.NPC_EDITOR or (new_mode == Mode.SHADER_EDITOR and shader_preview_env_idx != 2))
 
 	if hint_lbl != null:
 		if new_mode == Mode.SHADER_EDITOR:
 			hint_lbl.text = "Shader Editor: Edit .gdshader code on the right to preview live on the 3D scene | Left-Drag = Orbit | Right-Drag = Pan | Scroll = Zoom"
 		elif new_mode == Mode.ROOM_EDITOR:
-			hint_lbl.text = "Room Editor: Drag Red(X) / Green(Y) / Blue(Z) Vector Arrows to move item | Left-Click item to select | Left-Drag = Orbit | Right-Drag = Pan | Scroll = Zoom"
+			hint_lbl.text = "Room Editor: Drag Red(X) / Green(Y) / Blue(Z) Vector Arrows to move Object or NPC | Left-Click entity to select | Left-Drag = Orbit | Right-Drag = Pan"
+		elif new_mode == Mode.NPC_EDITOR:
+			hint_lbl.text = "NPC Creator: Customize PS1 body rig, animations, AI behavior & dialogue | Exports to content/npcs/*.json & scenes/npcs/*.tscn"
 		else:
 			hint_lbl.text = "Object Editor: Left-Drag = Orbit | Right-Drag = Pan | Scroll = Zoom | Toggle Turntable in top bar"
 
@@ -1483,6 +1943,8 @@ func _switch_mode(new_mode: Mode) -> void:
 		if selected_item_idx < 0 and not room_cfg.get("items", []).is_empty():
 			selected_item_idx = 0
 		_populate_room_ui()
+	elif new_mode == Mode.NPC_EDITOR:
+		_populate_npc_ui()
 	else:
 		_populate_shader_ui()
 
@@ -1496,6 +1958,11 @@ func _reset_camera_for_mode() -> void:
 		_cam_yaw = -0.55
 		_cam_pitch = -0.32
 		_cam_distance = 3.4
+	elif current_mode == Mode.NPC_EDITOR:
+		_cam_target = Vector3(0.0, 0.95, 0.0)
+		_cam_yaw = -0.45
+		_cam_pitch = -0.20
+		_cam_distance = 2.9
 	elif current_mode == Mode.SHADER_EDITOR:
 		if shader_preview_env_idx == 2:
 			_cam_target = Vector3(0.0, 1.5, 0.0)
@@ -1541,19 +2008,20 @@ func _on_preview_gui_input(event: InputEvent) -> void:
 			if event.pressed:
 				if current_mode == Mode.ROOM_EDITOR:
 					var hit_axis := _pick_gizmo_axis_at_screen_pos(event.position)
-					if hit_axis >= 0 and selected_item_idx >= 0:
+					var sel_ent := _get_selected_room_entity_dict()
+					if hit_axis >= 0 and not sel_ent.is_empty():
 						_dragging_gizmo_axis = hit_axis
 						_set_gizmo_highlight(hit_axis)
-						var items: Array = room_cfg.get("items", [])
-						var pos_arr: Array = items[selected_item_idx].get("position", [0.0, 0.0, 0.0])
+						var pos_arr: Array = sel_ent.get("position", [0.0, 0.0, 0.0])
 						_gizmo_drag_start_pos = Vector3(float(pos_arr[0]), float(pos_arr[1]), float(pos_arr[2]))
 						_gizmo_drag_start_param = _get_axis_param_at_screen_pos(event.position, gizmo_root.global_position, hit_axis)
 						var axis_names: Array[String] = ["X", "Y", "Z"]
 						_set_status("Dragging %s-Axis Vector Arrow..." % axis_names[hit_axis])
 						return
-					# Click to select an object in the 3D room if not clicking gizmo
+					# Click to select an object or NPC in the 3D room if not clicking gizmo
 					if _try_select_room_item_at_screen_pos(event.position):
-						_set_status("Selected '%s'" % str(room_cfg["items"][selected_item_idx].get("instance_name", "Item")))
+						var picked := _get_selected_room_entity_dict()
+						_set_status("Selected '%s'" % str(picked.get("instance_name", "Entity")))
 				_orbit_dragging = true
 			else:
 				if _dragging_gizmo_axis >= 0:
@@ -1572,9 +2040,10 @@ func _on_preview_gui_input(event: InputEvent) -> void:
 
 	elif event is InputEventMouseMotion:
 		if _dragging_gizmo_axis >= 0 and current_mode == Mode.ROOM_EDITOR:
-			var items: Array = room_cfg.get("items", [])
-			if selected_item_idx >= 0 and selected_item_idx < items.size():
-				var drag_origin := _gizmo_drag_start_pos + Vector3(0.0, 0.6, 0.0)
+			var sel_ent := _get_selected_room_entity_dict()
+			if not sel_ent.is_empty():
+				var y_off := 0.85 if room_selection_kind == "npc" else 0.6
+				var drag_origin := _gizmo_drag_start_pos + Vector3(0.0, y_off, 0.0)
 				var cur_param := _get_axis_param_at_screen_pos(event.position, drag_origin, _dragging_gizmo_axis)
 				var delta_param := cur_param - _gizmo_drag_start_param
 				var axes: Array[Vector3] = [Vector3.RIGHT, Vector3.UP, Vector3.BACK]
@@ -1585,7 +2054,7 @@ func _on_preview_gui_input(event: InputEvent) -> void:
 					snappedf(new_pos.y, 0.05),
 					snappedf(new_pos.z, 0.05)
 				)
-				items[selected_item_idx]["position"] = [new_pos.x, new_pos.y, new_pos.z]
+				sel_ent["position"] = [new_pos.x, new_pos.y, new_pos.z]
 				_update_selected_item_node_fast(new_pos)
 				_populate_room_item_inspector()
 			return
@@ -1613,11 +2082,18 @@ func _update_selected_item_node_fast(new_pos: Vector3) -> void:
 	# Directly move the live 3D node and gizmo during arrow drag without full scene rebuild
 	if preview_content_holder.get_child_count() > 0:
 		var room_node := preview_content_holder.get_child(0)
-		var items_holder := room_node.get_node_or_null("Items")
-		if items_holder != null and selected_item_idx >= 0 and selected_item_idx < items_holder.get_child_count():
-			var item_node := items_holder.get_child(selected_item_idx)
-			if item_node is Node3D:
-				item_node.position = new_pos
+		if room_selection_kind == "npc":
+			var npcs_holder := room_node.get_node_or_null("NPCs")
+			if npcs_holder != null and selected_room_npc_idx >= 0 and selected_room_npc_idx < npcs_holder.get_child_count():
+				var npc_node := npcs_holder.get_child(selected_room_npc_idx)
+				if npc_node is Node3D:
+					npc_node.position = new_pos
+		else:
+			var items_holder := room_node.get_node_or_null("Items")
+			if items_holder != null and selected_item_idx >= 0 and selected_item_idx < items_holder.get_child_count():
+				var item_node := items_holder.get_child(selected_item_idx)
+				if item_node is Node3D:
+					item_node.position = new_pos
 	_update_room_selection_highlight()
 
 
@@ -1631,13 +2107,19 @@ func _rebuild_preview() -> void:
 			gizmo_root.visible = false
 		var obj_node := SimulacrumBuilder.build_object_node(object_cfg)
 		preview_content_holder.add_child(obj_node)
+	elif current_mode == Mode.NPC_EDITOR:
+		preview_selection_box.visible = false
+		if gizmo_root != null:
+			gizmo_root.visible = false
+		var npc_node := SimulacrumBuilder.build_npc_node(npc_cfg, true)
+		preview_content_holder.add_child(npc_node)
 	elif current_mode == Mode.SHADER_EDITOR:
 		preview_selection_box.visible = false
 		if gizmo_root != null:
 			gizmo_root.visible = false
 		var grid := preview_root_3d.get_node_or_null("ObjectFloorGrid")
 		if grid != null:
-			grid.visible = (shader_preview_env_idx == 1)
+			grid.visible = (shader_preview_env_idx == 1 or shader_preview_env_idx == 3)
 		preview_key_light.visible = (shader_preview_env_idx != 2)
 		var showcase := _build_shader_preview_environment()
 		preview_content_holder.add_child(showcase)
@@ -1653,6 +2135,8 @@ func _build_shader_preview_environment() -> Node3D:
 		return SimulacrumBuilder.build_object_node(object_cfg)
 	elif shader_preview_env_idx == 2:
 		return SimulacrumBuilder.build_room_node(room_cfg, false)
+	elif shader_preview_env_idx == 3:
+		return SimulacrumBuilder.build_npc_node(npc_cfg, true)
 
 	# Default 3D Showcase Environment: PS1 floor + subdivided sphere + beveled box + warm point light + fog
 	var env_root := Node3D.new()
@@ -1726,11 +2210,11 @@ func _update_room_selection_highlight() -> void:
 		if gizmo_root != null:
 			gizmo_root.visible = false
 		return
-	var items: Array = room_cfg.get("items", [])
-	if selected_item_idx >= 0 and selected_item_idx < items.size():
-		var item: Dictionary = items[selected_item_idx]
-		var pos_arr: Array = item.get("position", [0.0, 0.0, 0.0])
-		var center_pos := Vector3(float(pos_arr[0]), float(pos_arr[1]) + 0.6, float(pos_arr[2]))
+	var sel_ent := _get_selected_room_entity_dict()
+	if not sel_ent.is_empty():
+		var pos_arr: Array = sel_ent.get("position", [0.0, 0.0, 0.0])
+		var y_off := 0.85 if room_selection_kind == "npc" else 0.6
+		var center_pos := Vector3(float(pos_arr[0]), float(pos_arr[1]) + y_off, float(pos_arr[2]))
 		preview_selection_box.position = center_pos
 		preview_selection_box.visible = true
 		if gizmo_root != null:
@@ -1771,10 +2255,18 @@ func _refresh_saved_lists() -> void:
 	for r in rooms:
 		room_saved_dropdown.add_item(r)
 
+	var npcs := SimulacrumBuilder.list_saved_npcs()
+	npc_saved_dropdown.clear()
+	room_npc_catalog_option.clear()
+	for n in npcs:
+		npc_saved_dropdown.add_item(n)
+		room_npc_catalog_option.add_item(n)
+
 	var shaders := SimulacrumBuilder.list_saved_shaders()
 	shader_saved_dropdown.clear()
 	obj_mat_shader_option.clear()
 	room_surf_shader_option.clear()
+	npc_mat_shader_option.clear()
 	for s in shaders:
 		shader_saved_dropdown.add_item(s)
 		# Only list spatial shaders (or non-post-process shaders) in surface shader dropdowns
@@ -1782,10 +2274,13 @@ func _refresh_saved_lists() -> void:
 		if not code.contains("shader_type canvas_item"):
 			obj_mat_shader_option.add_item(s)
 			room_surf_shader_option.add_item(s)
+			npc_mat_shader_option.add_item(s)
 	if obj_mat_shader_option.item_count == 0:
 		obj_mat_shader_option.add_item("ps1_surface")
 	if room_surf_shader_option.item_count == 0:
 		room_surf_shader_option.add_item("ps1_surface")
+	if npc_mat_shader_option.item_count == 0:
+		npc_mat_shader_option.add_item("ps1_surface")
 
 
 func _refresh_parts_list_labels() -> void:
@@ -1922,6 +2417,7 @@ func _populate_room_ui() -> void:
 	_updating_ui = false
 	_populate_room_surface_ui()
 	_refresh_room_items_list()
+	_refresh_room_npcs_list()
 	_populate_room_item_inspector()
 	_refresh_room_lights_list()
 	_populate_room_light_inspector()
@@ -1960,23 +2456,34 @@ func _refresh_room_items_list() -> void:
 	for idx in items.size():
 		var it: Dictionary = items[idx]
 		room_items_list.add_item("%d: %s [%s]" % [idx + 1, str(it.get("instance_name", "Item")), str(it.get("object_name", ""))])
-	if selected_item_idx >= 0 and selected_item_idx < items.size():
+	if room_selection_kind == "item" and selected_item_idx >= 0 and selected_item_idx < items.size():
 		room_items_list.select(selected_item_idx)
+
+
+func _refresh_room_npcs_list() -> void:
+	if room_npcs_list == null:
+		return
+	room_npcs_list.clear()
+	var npcs: Array = room_cfg.get("npcs", [])
+	for idx in npcs.size():
+		var n_it: Dictionary = npcs[idx]
+		room_npcs_list.add_item("%d: %s [%s]" % [idx + 1, str(n_it.get("instance_name", "NPC")), str(n_it.get("npc_name", ""))])
+	if room_selection_kind == "npc" and selected_room_npc_idx >= 0 and selected_room_npc_idx < npcs.size():
+		room_npcs_list.select(selected_room_npc_idx)
 
 
 func _populate_room_item_inspector() -> void:
 	_updating_ui = true
-	var items: Array = room_cfg.get("items", [])
-	if selected_item_idx >= 0 and selected_item_idx < items.size():
-		var it: Dictionary = items[selected_item_idx]
-		item_inst_name_edit.text = str(it.get("instance_name", "Item"))
-		var pos: Array = it.get("position", [0.0, 0.0, 0.0])
+	var ent := _get_selected_room_entity_dict()
+	if not ent.is_empty():
+		item_inst_name_edit.text = str(ent.get("instance_name", "Entity"))
+		var pos: Array = ent.get("position", [0.0, 0.0, 0.0])
 		item_pos_x.value = float(pos[0])
 		item_pos_y.value = float(pos[1])
 		item_pos_z.value = float(pos[2])
-		var rot: Array = it.get("rotation", [0.0, 0.0, 0.0])
+		var rot: Array = ent.get("rotation", [0.0, 0.0, 0.0])
 		item_rot_y.value = float(rot[1])
-		var scl: Array = it.get("scale", [1.0, 1.0, 1.0])
+		var scl: Array = ent.get("scale", [1.0, 1.0, 1.0])
 		item_scale_spin.value = float(scl[0])
 	else:
 		item_inst_name_edit.text = ""
@@ -2078,7 +2585,11 @@ func _on_load_selected_room() -> void:
 	var loaded := SimulacrumBuilder.load_room_json(name_to_load)
 	if not loaded.is_empty():
 		room_cfg = loaded
+		if not room_cfg.has("npcs"):
+			room_cfg["npcs"] = []
+		room_selection_kind = "item"
 		selected_item_idx = 0 if not room_cfg.get("items", []).is_empty() else -1
+		selected_room_npc_idx = -1
 		selected_light_idx = 0
 		_populate_room_ui()
 		_rebuild_preview()
@@ -2087,7 +2598,9 @@ func _on_load_selected_room() -> void:
 
 func _on_new_room() -> void:
 	room_cfg = SimulacrumBuilder.default_room_config("new_room")
+	room_selection_kind = "item"
 	selected_item_idx = -1
+	selected_room_npc_idx = -1
 	selected_light_idx = 0
 	_populate_room_ui()
 	_rebuild_preview()
@@ -2126,11 +2639,65 @@ func _on_place_item_in_room() -> void:
 		"scale": [1.0, 1.0, 1.0]
 	}
 	items.append(entry)
+	room_selection_kind = "item"
 	selected_item_idx = items.size() - 1
+	if room_npcs_list != null:
+		room_npcs_list.deselect_all()
 	_refresh_room_items_list()
 	_populate_room_item_inspector()
 	_rebuild_preview()
 	_set_status("Placed '%s' into room. Drag X/Y/Z arrows to move!" % obj_name)
+
+
+func _on_place_npc_in_room() -> void:
+	if room_npc_catalog_option.selected < 0:
+		_set_status("Save an NPC first to place it in the room.")
+		return
+	var npc_name := room_npc_catalog_option.get_item_text(room_npc_catalog_option.selected)
+	if not room_cfg.has("npcs"):
+		room_cfg["npcs"] = []
+	var npcs: Array = room_cfg["npcs"]
+	var entry := {
+		"instance_name": "%s_%d" % [npc_name, npcs.size() + 1],
+		"npc_name": npc_name,
+		"position": [0.0, 0.0, 0.0],
+		"rotation": [0.0, 0.0, 0.0],
+		"scale": [1.0, 1.0, 1.0]
+	}
+	npcs.append(entry)
+	room_selection_kind = "npc"
+	selected_room_npc_idx = npcs.size() - 1
+	if room_items_list != null:
+		room_items_list.deselect_all()
+	_refresh_room_npcs_list()
+	_populate_room_item_inspector()
+	_rebuild_preview()
+	_set_status("Placed NPC '%s' into room. Drag X/Y/Z arrows to position!" % npc_name)
+
+
+func _on_duplicate_room_npc() -> void:
+	var npcs: Array = room_cfg.get("npcs", [])
+	if selected_room_npc_idx >= 0 and selected_room_npc_idx < npcs.size():
+		var copy: Dictionary = npcs[selected_room_npc_idx].duplicate(true)
+		copy["instance_name"] = "%s_copy" % str(copy.get("instance_name", "NPC"))
+		var pos: Array = copy.get("position", [0.0, 0.0, 0.0])
+		copy["position"] = [float(pos[0]) + 1.0, float(pos[1]), float(pos[2])]
+		npcs.append(copy)
+		room_selection_kind = "npc"
+		selected_room_npc_idx = npcs.size() - 1
+		_refresh_room_npcs_list()
+		_populate_room_item_inspector()
+		_rebuild_preview()
+
+
+func _on_delete_room_npc() -> void:
+	var npcs: Array = room_cfg.get("npcs", [])
+	if selected_room_npc_idx >= 0 and selected_room_npc_idx < npcs.size():
+		npcs.remove_at(selected_room_npc_idx)
+		selected_room_npc_idx = clampi(selected_room_npc_idx, 0, npcs.size() - 1) if not npcs.is_empty() else -1
+		_refresh_room_npcs_list()
+		_populate_room_item_inspector()
+		_rebuild_preview()
 
 
 func _on_duplicate_room_item() -> void:
@@ -2378,6 +2945,212 @@ func _apply_shader_code_to_preview() -> void:
 			post_mat.shader = _saved_post_shader
 		for child in preview_content_holder.get_children():
 			_apply_material_override_to_preview_tree(child, _live_shader_mat)
+
+
+# Actions: NPC Creator
+func _ensure_npc_humanoid() -> Dictionary:
+	if not npc_cfg.has("humanoid") or not (npc_cfg["humanoid"] is Dictionary):
+		npc_cfg["humanoid"] = SimulacrumBuilder.default_npc_config()["humanoid"]
+	return npc_cfg["humanoid"]
+
+
+func _ensure_npc_subdict(key: String) -> Dictionary:
+	if not npc_cfg.has(key) or not (npc_cfg[key] is Dictionary):
+		npc_cfg[key] = SimulacrumBuilder.default_npc_config()[key]
+	return npc_cfg[key]
+
+
+func _current_npc_part() -> Dictionary:
+	if not npc_cfg.has("parts") or not (npc_cfg["parts"] is Array) or (npc_cfg["parts"] as Array).is_empty():
+		npc_cfg["parts"] = [SimulacrumBuilder.default_part_config("CreatureCore")]
+	var parts: Array = npc_cfg["parts"]
+	selected_npc_part_idx = clampi(selected_npc_part_idx, 0, parts.size() - 1)
+	return parts[selected_npc_part_idx]
+
+
+func _active_npc_material_dict() -> Dictionary:
+	var arch := str(npc_cfg.get("archetype", "humanoid"))
+	if arch == "custom_parts":
+		var p := _current_npc_part()
+		if not p.has("material") or not (p["material"] is Dictionary):
+			p["material"] = SimulacrumBuilder.default_material_config()
+		return p["material"]
+	var h := _ensure_npc_humanoid()
+	if not h.has(selected_npc_mat_slot) or not (h[selected_npc_mat_slot] is Dictionary):
+		h[selected_npc_mat_slot] = SimulacrumBuilder.default_material_config()
+	return h[selected_npc_mat_slot]
+
+
+func _update_npc_archetype_visibility() -> void:
+	var arch := str(npc_cfg.get("archetype", "humanoid"))
+	if npc_humanoid_box != null:
+		npc_humanoid_box.visible = (arch == "humanoid")
+	if npc_custom_parts_box != null:
+		npc_custom_parts_box.visible = (arch == "custom_parts")
+	if npc_mat_slot_option != null:
+		npc_mat_slot_option.get_parent().visible = (arch == "humanoid")
+	if npc_model_path_edit != null:
+		npc_model_path_edit.get_parent().visible = (arch == "custom_model")
+
+
+func _refresh_npc_parts_list() -> void:
+	if npc_parts_list == null:
+		return
+	npc_parts_list.clear()
+	var parts: Array = npc_cfg.get("parts", [])
+	for idx in parts.size():
+		var p: Dictionary = parts[idx]
+		npc_parts_list.add_item("%d: %s (%s)" % [idx + 1, str(p.get("name", "Part")), str(p.get("shape", "box"))])
+	if selected_npc_part_idx >= 0 and selected_npc_part_idx < parts.size():
+		npc_parts_list.select(selected_npc_part_idx)
+
+
+func _populate_npc_ui() -> void:
+	_updating_ui = true
+	npc_id_edit.text = str(npc_cfg.get("name", "fog_wanderer"))
+	npc_display_name_edit.text = str(npc_cfg.get("display_name", "Lost Survivor"))
+	_select_option_by_text(npc_saved_dropdown, str(npc_cfg.get("name", "")))
+
+	var arch := str(npc_cfg.get("archetype", "humanoid"))
+	npc_archetype_option.selected = maxi(0, NPC_ARCHETYPES.find(arch))
+	npc_model_path_edit.text = str(npc_cfg.get("custom_model_path", ""))
+
+	var h := _ensure_npc_humanoid()
+	npc_height_spin.value = float(h.get("height_scale", 1.0))
+	npc_subdiv_spin.value = int(h.get("subdivide", 2))
+
+	var hsz: Array = h.get("head_size", [0.28, 0.32, 0.28])
+	npc_head_sz_spins[0].value = float(hsz[0])
+	npc_head_sz_spins[1].value = float(hsz[1])
+	npc_head_sz_spins[2].value = float(hsz[2])
+
+	var tsz: Array = h.get("torso_size", [0.44, 0.62, 0.24])
+	npc_torso_sz_spins[0].value = float(tsz[0])
+	npc_torso_sz_spins[1].value = float(tsz[1])
+	npc_torso_sz_spins[2].value = float(tsz[2])
+
+	var asz: Array = h.get("arm_size", [0.14, 0.58, 0.14])
+	npc_arm_sz_spins[0].value = float(asz[0])
+	npc_arm_sz_spins[1].value = float(asz[1])
+	npc_arm_sz_spins[2].value = float(asz[2])
+
+	var lsz: Array = h.get("leg_size", [0.17, 0.72, 0.17])
+	npc_leg_sz_spins[0].value = float(lsz[0])
+	npc_leg_sz_spins[1].value = float(lsz[1])
+	npc_leg_sz_spins[2].value = float(lsz[2])
+
+	_refresh_npc_parts_list()
+	var cp := _current_npc_part()
+	npc_part_name_edit.text = str(cp.get("name", "CreatureCore"))
+	npc_part_shape_option.selected = maxi(0, SHAPE_MODES.find(str(cp.get("shape", "box"))))
+	var cpsz: Array = cp.get("size", [1.0, 1.0, 1.0])
+	npc_part_sz_spins[0].value = float(cpsz[0])
+	npc_part_sz_spins[1].value = float(cpsz[1])
+	npc_part_sz_spins[2].value = float(cpsz[2])
+	var cppos: Array = cp.get("position", [0.0, 0.0, 0.0])
+	npc_part_pos_spins[0].value = float(cppos[0])
+	npc_part_pos_spins[1].value = float(cppos[1])
+	npc_part_pos_spins[2].value = float(cppos[2])
+	var cprot: Array = cp.get("rotation", [0.0, 0.0, 0.0])
+	npc_part_rot_spins[0].value = float(cprot[0])
+	npc_part_rot_spins[1].value = float(cprot[1])
+	npc_part_rot_spins[2].value = float(cprot[2])
+
+	var beh := _ensure_npc_subdict("behavior")
+	npc_behavior_option.selected = maxi(0, NPC_BEHAVIOR_MODES.find(str(beh.get("mode", "idle"))))
+	npc_speed_spin.value = float(beh.get("walk_speed", 1.65))
+	npc_detect_spin.value = float(beh.get("detection_range", 8.5))
+	npc_wander_spin.value = float(beh.get("wander_radius", 4.0))
+
+	var anim := _ensure_npc_subdict("animation")
+	npc_anim_option.selected = maxi(0, NPC_ANIM_STYLES.find(str(anim.get("style", "idle_breathe"))))
+	npc_anim_speed_spin.value = float(anim.get("speed", 1.0))
+	npc_twitch_slider.value = float(anim.get("head_twitch", 0.30))
+
+	var inter := _ensure_npc_subdict("interaction")
+	npc_interact_chk.button_pressed = bool(inter.get("enabled", true))
+	npc_prompt_edit.text = str(inter.get("prompt", "[E] Talk"))
+	var d_lines: Array = inter.get("dialogue", [])
+	var joined := PackedStringArray()
+	for ln in d_lines:
+		joined.append(str(ln))
+	npc_dialogue_edit.text = "\n".join(joined)
+
+	_updating_ui = false
+	_update_npc_archetype_visibility()
+	_populate_npc_material_ui()
+
+
+func _populate_npc_material_ui() -> void:
+	_updating_ui = true
+	var slot_idx := NPC_MAT_SLOTS.find(selected_npc_mat_slot)
+	npc_mat_slot_option.selected = maxi(0, slot_idx)
+
+	var mat := _active_npc_material_dict()
+	var s_path := str(mat.get("shader_path", SimulacrumBuilder.PS1_SURFACE_SHADER_PATH))
+	_select_option_by_text(npc_mat_shader_option, s_path.get_file().trim_suffix(".gdshader"))
+
+	var col: Array = mat.get("albedo_color", [0.75, 0.75, 0.75, 1.0])
+	npc_mat_color.color = Color(float(col[0]), float(col[1]), float(col[2]), 1.0)
+	npc_mat_tex_option.selected = maxi(0, TEXTURE_MODES.find(str(mat.get("texture_mode", "procedural_concrete"))))
+	npc_mat_custom_tex_edit.text = str(mat.get("custom_texture_path", ""))
+	var uvs: Array = mat.get("uv_scale", [1.5, 1.5])
+	npc_mat_uv_spins[0].value = float(uvs[0])
+	npc_mat_uv_spins[1].value = float(uvs[1])
+	npc_mat_snap_chk.button_pressed = bool(mat.get("vertex_snap_enabled", true))
+	npc_mat_affine_slider.value = float(mat.get("affine_amount", 1.0))
+	_updating_ui = false
+
+
+func _on_load_selected_npc() -> void:
+	if npc_saved_dropdown.selected < 0:
+		return
+	var n_name := npc_saved_dropdown.get_item_text(npc_saved_dropdown.selected)
+	var loaded := SimulacrumBuilder.load_npc_json(n_name)
+	if not loaded.is_empty():
+		npc_cfg = loaded
+		selected_npc_part_idx = 0
+		_populate_npc_ui()
+		_rebuild_preview()
+		_set_status("Loaded NPC '%s'" % n_name)
+
+
+func _on_new_npc() -> void:
+	npc_cfg = SimulacrumBuilder.default_npc_config("new_npc")
+	selected_npc_part_idx = 0
+	_populate_npc_ui()
+	_rebuild_preview()
+	_set_status("Created blank NPC config.")
+
+
+func _on_save_npc() -> void:
+	var res := SimulacrumBuilder.save_npc(npc_cfg)
+	_refresh_saved_lists()
+	_populate_npc_ui()
+	_set_status("Saved NPC -> %s & %s" % [res["json_path"], res["scene_path"]])
+
+
+func _on_add_npc_part() -> void:
+	if not npc_cfg.has("parts") or not (npc_cfg["parts"] is Array):
+		npc_cfg["parts"] = []
+	var parts: Array = npc_cfg["parts"]
+	var np := SimulacrumBuilder.default_part_config("Limb_%d" % (parts.size() + 1))
+	np["position"] = [0.0, 0.3, 0.0]
+	parts.append(np)
+	selected_npc_part_idx = parts.size() - 1
+	_populate_npc_ui()
+	_rebuild_preview()
+
+
+func _on_remove_npc_part() -> void:
+	var parts: Array = npc_cfg.get("parts", [])
+	if parts.size() <= 1:
+		_set_status("Creature must have at least 1 mesh part.")
+		return
+	parts.remove_at(selected_npc_part_idx)
+	selected_npc_part_idx = clampi(selected_npc_part_idx, 0, parts.size() - 1)
+	_populate_npc_ui()
+	_rebuild_preview()
 
 
 func _set_status(msg: String) -> void:
