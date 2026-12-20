@@ -1,0 +1,9 @@
+{
+  "conversationId": "efa4d0f8-d1a6-464f-a129-413d2c5e049c",
+  "startedAt": "2026-11-22T22:44:13Z",
+  "updatedAt": "2026-11-28T21:00:43Z",
+  "topic": "I want to create a new godot game with a worktree hosted on github",
+  "lastPrompt": "Add a npc creator/editor to the simulacrum studio",
+  "userTurns": 9,
+  "artifacts": []
+}

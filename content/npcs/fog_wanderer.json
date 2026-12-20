@@ -1,0 +1,186 @@
+{
+	"animation": {
+		"head_twitch": 0.3,
+		"speed": 1.0,
+		"style": "idle_breathe"
+	},
+	"archetype": "humanoid",
+	"behavior": {
+		"detection_range": 8.5,
+		"mode": "friendly_static",
+		"walk_speed": 1.65,
+		"wander_radius": 4.0
+	},
+	"custom_model_path": "",
+	"display_name": "Lost Survivor",
+	"humanoid": {
+		"arm_size": [
+			0.14,
+			0.58,
+			0.14
+		],
+		"head_material": {
+			"affine_amount": 1.0,
+			"albedo_color": [
+				0.76,
+				0.68,
+				0.62,
+				1.0
+			],
+			"custom_texture_path": "",
+			"shader_path": "res://shaders/ps1_surface.gdshader",
+			"snap_resolution": [
+				213.0,
+				120.0
+			],
+			"texture_mode": "procedural_concrete",
+			"uv_offset": [
+				0.0,
+				0.0
+			],
+			"uv_scale": [
+				1.0,
+				1.0
+			],
+			"vertex_darkening_end": 18.0,
+			"vertex_darkening_start": 4.0,
+			"vertex_snap_enabled": true
+		},
+		"head_size": [
+			0.28,
+			0.32,
+			0.28
+		],
+		"height_scale": 1.0,
+		"leg_size": [
+			0.17,
+			0.72,
+			0.17
+		],
+		"limbs_material": {
+			"affine_amount": 1.0,
+			"albedo_color": [
+				0.22,
+				0.23,
+				0.26,
+				1.0
+			],
+			"custom_texture_path": "",
+			"shader_path": "res://shaders/ps1_surface.gdshader",
+			"snap_resolution": [
+				213.0,
+				120.0
+			],
+			"texture_mode": "procedural_concrete",
+			"uv_offset": [
+				0.0,
+				0.0
+			],
+			"uv_scale": [
+				1.5,
+				2.0
+			],
+			"vertex_darkening_end": 18.0,
+			"vertex_darkening_start": 4.0,
+			"vertex_snap_enabled": true
+		},
+		"subdivide": 2,
+		"torso_material": {
+			"affine_amount": 1.0,
+			"albedo_color": [
+				0.34,
+				0.36,
+				0.32,
+				1.0
+			],
+			"custom_texture_path": "",
+			"shader_path": "res://shaders/ps1_surface.gdshader",
+			"snap_resolution": [
+				213.0,
+				120.0
+			],
+			"texture_mode": "procedural_concrete",
+			"uv_offset": [
+				0.0,
+				0.0
+			],
+			"uv_scale": [
+				2.0,
+				2.0
+			],
+			"vertex_darkening_end": 18.0,
+			"vertex_darkening_start": 4.0,
+			"vertex_snap_enabled": true
+		},
+		"torso_size": [
+			0.44,
+			0.62,
+			0.24
+		]
+	},
+	"interaction": {
+		"dialogue": [
+			"Thank god, another person...",
+			"Don't go too deep into the corridor without your flashlight."
+		],
+		"enabled": true,
+		"prompt": "[E] Speak"
+	},
+	"name": "fog_wanderer",
+	"parts": [
+		{
+			"collision": true,
+			"material": {
+				"affine_amount": 1.0,
+				"albedo_color": [
+					0.72,
+					0.7,
+					0.66,
+					1.0
+				],
+				"custom_texture_path": "",
+				"shader_path": "res://shaders/ps1_surface.gdshader",
+				"snap_resolution": [
+					213.0,
+					120.0
+				],
+				"texture_mode": "procedural_concrete",
+				"uv_offset": [
+					0.0,
+					0.0
+				],
+				"uv_scale": [
+					2.0,
+					2.0
+				],
+				"vertex_darkening_end": 18.0,
+				"vertex_darkening_start": 4.0,
+				"vertex_snap_enabled": true
+			},
+			"model_path": "",
+			"name": "CreatureCore",
+			"position": [
+				0.0,
+				0.5,
+				0.0
+			],
+			"rotation": [
+				0.0,
+				0.0,
+				0.0
+			],
+			"scale": [
+				1.0,
+				1.0,
+				1.0
+			],
+			"shape": "box",
+			"size": [
+				1.0,
+				1.0,
+				1.0
+			],
+			"subdivide": 2
+		}
+	]
+}
